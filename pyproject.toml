@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "booxdrop"
+version = "1.0.0"
+description = "Library manager for Onyx BOOX e-readers over BOOX Drop: folder upload, sync, browse, recursive delete"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [{ name = "Alireza Azadi" }]
+keywords = ["boox", "onyx", "boox drop", "e-reader", "epub", "upload", "sync", "library"]
+classifiers = [
+  "Environment :: Console",
+  "Environment :: Web Environment",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Utilities",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/alirezaazadi/BooxDrop"
+Issues = "https://github.com/alirezaazadi/BooxDrop/issues"
+
+[project.scripts]
+booxdrop = "boox_drop.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["boox_drop*"]
+
+[tool.setuptools.package-data]
+"boox_drop.web" = ["static/*"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]

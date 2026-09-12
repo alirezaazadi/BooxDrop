@@ -1,0 +1,17 @@
+.git
+.github
+docs
+tests
+compose.yaml
+Dockerfile
+.dockerignore
+.gitignore
+__pycache__
+*.py[cod]
+*.egg-info
+build
+dist
+.venv
+venv
+.ruff_cache
+.DS_Store
