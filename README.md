@@ -48,10 +48,50 @@ deleting it one level at a time. So BooxDrop also lists the library and removes
 folders recursively, from the panel and from the command line. It talks to the same
 API the BOOX Drop web page uses; it just walks the tree for you.
 
-**BOOX Drop must be on on the reader.** Open the BOOX Drop app (or turn the option
-on in settings) and leave that screen up while you work. The device only serves the
-HTTP API while Drop is running; if the screen sleeps, Wi-Fi often drops with it. Wake
-the reader and keep Drop open.
+**BOOX Drop must be on on the reader** while you work. The steps are below.
+
+## Turn on BOOX Drop on the reader
+
+This tool talks to the same local HTTP API as BOOX's own page. Nothing works until
+that app is running and left on screen. Official walkthrough:
+[BOOX's BooxDrop article](https://shop.boox.com/blogs/news/booxdrop) and
+[Tutorial Ep. 10](https://www.youtube.com/watch?v=YYS3wvm0Nd0).
+
+1. Put the reader and the computer on the **same Wi-Fi**.
+2. Open **BOOX Drop**. Either tap the app on the Apps page, or swipe down the
+   Control Center (top of the screen) and tap the transfer / BOOX Drop tile. A
+   long-press on that tile opens the app itself.
+3. **Leave that screen up.** The device only serves the API while Drop is in the
+   foreground. If the e-ink screen sleeps, Wi-Fi often drops with it (`No route to
+   host`); wake the reader and keep Drop open.
+
+<p align="center">
+  <img src="docs/official/control-center.webp" width="280" alt="Control Center with the BOOX Drop transfer tile highlighted">
+  &nbsp;&nbsp;
+  <img src="docs/official/device-app.webp" width="280" alt="BOOX Drop on the reader, showing the local URL and QR code">
+</p>
+
+<p align="center"><em>Left: swipe down and tap the transfer tile (the highlighted one). Right: the app, with the local URL and QR code.</em></p>
+
+The app shows two ways in. The one this tool uses is **Same LAN**: a URL like
+`http://192.168.x.x:8085` (and a QR code). You can type that into `booxdrop --url`,
+or skip it — the panel and the CLI scan the network for a listener on port 8085.
+The other line, `push.boox.com`, is Onyx's cloud page and needs an account; BooxDrop
+does not use it.
+
+Open the local URL in a browser and you get **Onyx's original panel**: Library,
+Recent files, Internal Storage, *Send to BOOX*. That page only sees the folder you
+are currently looking at, which is why this tool exists.
+
+<p align="center">
+  <img src="docs/official/original-panel.webp" width="720" alt="The original BOOX Drop web panel in a browser, Library view">
+</p>
+
+<p align="center"><em>The original BOOX Drop page, at <code>http://&lt;reader-ip&gt;:8085</code>.</em></p>
+
+Screenshots are from [Onyx's BooxDrop article](https://shop.boox.com/blogs/news/booxdrop).
+The tile and the URL screen look the same on current firmware; the Control Center
+layout varies a little by model.
 
 ## Install
 
@@ -281,5 +321,6 @@ tweaks, docs, and tests included. Open an
 
 ## License
 
-Code is MIT. The *be Different* sketch and the Go 7 product photo are Onyx BOOX
-artwork, used here to identify the device the tool is built for.
+Code is MIT. The *be Different* sketch, the Go 7 product photo, and the BOOX Drop
+screenshots in `docs/official/` are Onyx BOOX artwork, used here to show how to turn
+the built-in app on and what its own panel looks like.
