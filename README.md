@@ -134,8 +134,10 @@ what is already there in the *Library* section below the drop zone.
 
 | | |
 |---|---|
-| ![Waiting](docs/screenshots/waiting.webp) | ![Drop](docs/screenshots/drop.webp) |
-| ![Progress](docs/screenshots/progress.webp) | ![Report](docs/screenshots/report.webp) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/waiting-dark.webp"><img src="docs/screenshots/waiting.webp" alt="Waiting"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/drop-dark.webp"><img src="docs/screenshots/drop.webp" alt="Drop"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/progress-dark.webp"><img src="docs/screenshots/progress.webp" alt="Progress"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/report-dark.webp"><img src="docs/screenshots/report.webp" alt="Report"></picture> |
+
+The page follows the light or dark theme of your system.
 
 **Uploading.** Before anything is sent you get a plan: every folder (create or
 merge), every document (upload or already there), every rename and every file left
@@ -144,7 +146,7 @@ throughput, an expandable log, and a *Stop after current file* button. Afterward
 report you can act on. If the reader's Wi-Fi falls asleep mid-transfer the panel
 waits for it to come back instead of failing.
 
-<p align="center"><img src="docs/screenshots/library.webp" width="700" alt="Library view with download links and a pending removal"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/library-dark.webp"><img src="docs/screenshots/library.webp" width="700" alt="Library view with download links and a pending removal"></picture></p>
 
 **Downloading.** *Download library* copies everything on the reader; *download* next to
 a folder copies that folder and what is below it. You get the same two progress bars and
@@ -152,6 +154,8 @@ stop button as for uploads, then one ZIP file with the folders kept as they are 
 reader. The panel builds the ZIP in its temporary directory, so the computer it runs on
 needs that much free space for a while. To copy straight into a directory, and only what
 changed, use [`booxdrop download`](#command-line).
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/download-dark.webp"><img src="docs/screenshots/download.webp" width="700" alt="A download with the overall and the per-file progress bar"></picture></p>
 
 **Browsing and removing.** The *Library* section shows the folder tree with document
 counts; open a folder to list its documents and sizes. *Remove* on a document deletes
@@ -327,6 +331,11 @@ booxdrop web --url http://127.0.0.1:<port>
 Static UI files live in `boox_drop/web/static/` and are served straight from disk, so
 edits show up on reload. Lint with `ruff check boox_drop tests`; build the container
 locally with `docker build -t booxdrop .`.
+
+To release, set the version in `pyproject.toml` and `boox_drop/__init__.py`, write the
+message in `docs/releases/v<version>.md`, merge, and push the `v<version>` tag. The
+[Release workflow](.github/workflows/release.yml) publishes the message and adds the
+list of merged pull requests below it.
 
 ## TODO
 
