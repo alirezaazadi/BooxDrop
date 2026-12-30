@@ -53,6 +53,9 @@
     </div>
     <p class="hint error hidden" id="libError"></p>
     <div class="tree" id="libTree"></div>
+    <div class="actions"><button class="btn" id="downloadAllBtn">Download library</button></div>
+    <p class="hint">Downloads arrive as one ZIP file with the folders kept as they are on the reader.
+      Unzip it into a folder on this computer to back it up or to keep working from there.</p>
     <p class="hint">Removing a folder removes every subfolder and document inside it. The reader deletes
       in the background, so a removed folder can linger in its own list for a few seconds.</p>
   </section>
@@ -83,11 +86,12 @@
 
   <section class="sheet hidden" id="reportCard">
     <div class="kicker">Receipt</div>
-    <h2>Upload report</h2>
+    <h2 id="reportHeading">Upload report</h2>
     <div id="reportStats"></div>
     <div id="reportDetails"></div>
     <details><summary>Full log · <span id="logCount2">0</span> lines</summary><pre class="log" id="log2"></pre></details>
     <div class="actions">
+      <a class="btn hidden" id="saveLink">Save ZIP again</a>
       <button class="btn" id="againBtn">Upload another folder</button>
       <a id="panelLink" target="_blank" rel="noopener" class="btn ghost">Open BOOX Drop</a>
     </div>

@@ -7,9 +7,11 @@ The work happens in panel.Panel and, below it, core.LibraryService."""
 import argparse
 import json
 import os
+import shutil
+import signal
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from ..device import DeviceUnreachable
 from .panel import NoDevice, Panel, Session
@@ -43,6 +45,21 @@ class Handler(BaseHTTPRequestHandler):
         with open(path, "rb") as f:
             self._send(200, f.read(), STATIC_TYPES[ext])
 
+    def _archive(self, s: Session):
+        if s.state != "done" or not os.path.isfile(s.archive):
+            raise ValueError("this download is not finished")
+        with open(s.archive, "rb") as f:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(s.archive_name)}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                shutil.copyfileobj(f, self.wfile, 1 << 20)
+            except ConnectionError:
+                self.close_connection = True
+
     def _json_body(self):
         length = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(length) or b"{}")
@@ -70,10 +87,14 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path.startswith("/api/progress/"):
                 s = self._session(u.path.rsplit("/", 1)[1])
                 self._send(200, self.panel.progress(s, int(q.get("since", ["0"])[0])))
+            elif u.path.startswith("/api/archive/"):
+                self._archive(self._session(u.path.rsplit("/", 1)[1]))
             else:
                 self._send(404, {"error": "not found"})
         except KeyError as e:
             self._send(404, {"error": str(e)})
+        except ValueError as e:
+            self._send(400, {"error": str(e)})
         except (DeviceUnreachable, NoDevice) as e:
             self._send(503, {"error": str(e)})
         except Exception as e:
@@ -87,6 +108,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/plan":
                 body = self._json_body()
                 self._send(200, self.panel.build_plan(body.get("entries", []), bool(body.get("force"))))
+                return
+            if u.path == "/api/download":
+                self._send(200, self.panel.build_download(self._json_body().get("folder")))
                 return
             if u.path == "/api/library/delete":
                 self._send(200, self.panel.library_delete(self._json_body()))
@@ -103,6 +127,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"ok": True})
             elif action == "upload":
                 self._send(200, self.panel.upload(s, str(self._json_body().get("id"))))
+            elif action == "fetch":
+                self._send(200, self.panel.fetch(s, str(self._json_body().get("id"))))
+            elif action == "discard":
+                self.panel.discard(s)
+                self._send(200, {"ok": True})
             elif action == "finish":
                 self._send(200, self.panel.finish(s))
             else:
@@ -136,6 +165,7 @@ def run(args) -> int:
     print(f"BooxDrop panel: {panel_url}   (device: {args.url or 'searching the network'})   Ctrl-C to stop")
     if not args.no_browser:
         webbrowser.open(panel_url)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

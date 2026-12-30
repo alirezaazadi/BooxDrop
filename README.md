@@ -98,18 +98,23 @@ layout varies a little by model.
 Python 3.9 or newer. No third-party packages.
 
 ```sh
-pipx install git+https://github.com/alirezaazadi/BooxDrop
+uv tool install git+https://github.com/alirezaazadi/BooxDrop
 ```
 
-or clone the repository and run it in place with `python -m boox_drop …`. The web
+With [uv](https://docs.astral.sh/uv/) you can also run it without installing:
+`uvx --from git+https://github.com/alirezaazadi/BooxDrop booxdrop web`. If you use
+[pipx](https://pipx.pypa.io/), `pipx install` with the same address works too.
+
+Or clone the repository and run it in place with `python -m boox_drop …`. The web
 panel is also published as a container image, see [Docker](#docker).
 
-One command, four subcommands:
+One command, five subcommands:
 
 | | |
 |---|---|
-| `booxdrop web` | the web panel: drag-and-drop upload, browse, remove |
+| `booxdrop web` | the web panel: drag-and-drop upload, download, browse, remove |
 | `booxdrop sync DIR` | mirror a local directory into the library |
+| `booxdrop download DIR` | copy the whole library into a local directory |
 | `booxdrop ls [PATH]` | show the library, or one folder of it |
 | `booxdrop rm PATH…` | remove folders (with everything below) or documents |
 
@@ -139,7 +144,14 @@ throughput, an expandable log, and a *Stop after current file* button. Afterward
 report you can act on. If the reader's Wi-Fi falls asleep mid-transfer the panel
 waits for it to come back instead of failing.
 
-<p align="center"><img src="docs/screenshots/library.webp" width="700" alt="Library view with a pending removal"></p>
+<p align="center"><img src="docs/screenshots/library.webp" width="700" alt="Library view with download links and a pending removal"></p>
+
+**Downloading.** *Download library* copies everything on the reader; *download* next to
+a folder copies that folder and what is below it. You get the same two progress bars and
+stop button as for uploads, then one ZIP file with the folders kept as they are on the
+reader. The panel builds the ZIP in its temporary directory, so the computer it runs on
+needs that much free space for a while. To copy straight into a directory, and only what
+changed, use [`booxdrop download`](#command-line).
 
 **Browsing and removing.** The *Library* section shows the folder tree with document
 counts; open a folder to list its documents and sizes. *Remove* on a document deletes
@@ -155,8 +167,8 @@ seconds to wait for a sleeping device (default 120), `--no-browser`.
 The panel is published as `alirezaazadi/booxdrop` on [Docker Hub](https://hub.docker.com/r/alirezaazadi/booxdrop)
 and as `ghcr.io/alirezaazadi/booxdrop` on the GitHub Container Registry (amd64 and
 arm64, so also Raspberry Pi and most NAS boxes). The [Docker
-workflow](.github/workflows/docker.yml) builds both on every push to `main` and every
-`v*` tag.
+workflow](.github/workflows/docker.yml) builds both on every push to `main`, on every
+`v*` tag, and once a week so that `latest` picks up security fixes.
 
 ```sh
 docker run --rm -p 8765:8765 -e BOOX_URL=http://192.168.1.50:8085 alirezaazadi/booxdrop
@@ -190,6 +202,23 @@ booxdrop sync ~/Library             # mirror the folder into the device library
 Same rules as the panel. Re-running is cheap: files already on the device are skipped,
 so the command doubles as an incremental sync. `--force` re-uploads everything,
 `--skip-empty` leaves out folders without documents.
+
+```sh
+booxdrop download ~/Library --dry-run  # show what would be downloaded
+booxdrop download ~/Library            # copy the library, with its folders, into ~/Library
+```
+
+`download` is the other direction, and the place to start when the reader already has
+books on it: download the library once, then keep working from that directory with
+`sync`. It never changes anything on the reader. Files that already have the right size
+are skipped, files that differ are replaced by the reader's version (`--force` downloads
+everything again), and documents that `sync` renamed go back to their original local file.
+An unpacked `.epub` directory is left as it is.
+
+Documents that exist only in the local directory are listed and kept. `--delete` removes
+them, after asking, so that the directory mirrors the reader; without it, the next `sync`
+uploads them again. Files that are not documents are never touched, and nothing is
+deleted if any download failed.
 
 ```sh
 booxdrop ls                         # folder tree with document counts
@@ -235,11 +264,13 @@ they are the reason the tool behaves as it does.
 - **Folder deletes are asynchronous, and a parent delete that lands right after its
   children's is ignored.** The device answers "successful" either way. `rm` and the
   panel delete documents first, then folders from the deepest level up, and re-issue
-  each level's delete while polling the tree until it is gone.
+  each level's delete while polling the tree until it is gone. Now and then the device
+  answers HTTP 500 and keeps the folder listed without a name; that is retried as well.
 
 Endpoints used: `GET /api/ping`, `GET /api/device`, `GET /api/library/tree`,
 `GET /api/library?args=…`, `POST /api/library`, `POST /api/library/upload`,
-`POST /api/library/delete`, `DELETE /api/storage/delete?args=…`.
+`POST /api/library/delete`, `GET /api/storage/file?args=…`,
+`DELETE /api/storage/delete?args=…`.
 
 ## How the code is laid out
 
@@ -252,18 +283,19 @@ boox_drop/
 │   ├── api.py         BooxDropClient: one method per BOOX Drop endpoint, nothing else
 │   └── discovery.py   find the device on the LAN
 ├── core/              the domain, independent of any interface
-│   ├── model.py       Folder, Document, Item, Plan, Removal
+│   ├── model.py       Folder, Document, Item, Plan, Download, DownloadPlan, Removal
 │   ├── planner.py     pure rules: which files are documents, folder mapping, safe names, EPUB packaging
 │   └── library.py     LibraryService: folders(), documents(), resolve(), ensure_folders(),
-│                      upload_item(), delete_document(), delete_folder() (recursive, polls the device)
+│                      upload_item(), plan_download(), download_item(), delete_document(),
+│                      delete_folder() (recursive, polls the device)
 ├── web/               the panel
-│   ├── panel.py       Session and Panel: upload sessions, staging, browse and delete
+│   ├── panel.py       Session and Panel: uploads, ZIP downloads, browse and delete
 │   ├── server.py      the HTTP server: static files and JSON routes; `booxdrop web`
 │   └── static/        index.html, app.js, style.css, artwork
 └── cli/               the `booxdrop` command
     ├── main.py        argument parser; COMMANDS maps a name to a module
     ├── console.py     what the subcommands share: connecting, confirmation, progress bar
-    └── sync.py, ls.py, rm.py
+    └── sync.py, download.py, ls.py, rm.py
 ```
 
 `device/api.py` is the only place that knows URLs, parameters and response shapes; if

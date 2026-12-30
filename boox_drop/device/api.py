@@ -2,6 +2,7 @@
 paths, parameters and response shapes the device uses; everything above works with
 what these methods return. To support a new endpoint, add a method here."""
 
+import http.client
 import json
 import urllib.parse
 import uuid
@@ -57,6 +58,29 @@ class BooxDropClient(HttpClient):
         """DELETE /api/storage/delete?args=<flat storage path> -> bool."""
         raw = self.request("/api/storage/delete?" + urllib.parse.urlencode({"args": location}), method="DELETE")
         return self._ok(json.loads(raw))
+
+    def download(self, location, out, progress=None):
+        def receive(resp):
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            out.seek(0)
+            out.truncate()
+            while True:
+                chunk = resp.read(1 << 16)
+                if not chunk:
+                    break
+                try:
+                    out.write(chunk)
+                except OSError as e:
+                    raise RuntimeError(f"cannot write {out.name}: {e}") from None
+                done += len(chunk)
+                if progress:
+                    progress(done, total)
+            if done < total:
+                raise http.client.IncompleteRead(b"", total - done)
+
+        return self.request("/api/storage/file?" + urllib.parse.urlencode({"args": location, "sender": "web"}),
+                            timeout=120, attempts=3, receive=receive)
 
     def upload(self, file_path, filename, folder_id=None, progress=None):
         """POST /api/library/upload multipart(parent, sender=web, file) -> response JSON.

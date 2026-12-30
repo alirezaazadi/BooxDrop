@@ -3,6 +3,7 @@ onto the device library, and how names must be adapted for it. No device access.
 
 import os
 import posixpath
+import unicodedata
 import zipfile
 from typing import Dict, List
 
@@ -25,6 +26,15 @@ _UNSAFE_CHARS = str.maketrans({":": " -", "\\": "_", "/": "_", "*": "_", "?": "_
 
 def device_safe_name(name):
     return " ".join(name.translate(_UNSAFE_CHARS).split())
+
+
+def local_safe_name(name):
+    name = device_safe_name(name) if os.name == "nt" else name.replace("/", "_").replace("\\", "_")
+    return name if name.strip(". ") else "_"
+
+
+def path_key(path):
+    return unicodedata.normalize("NFC", path).casefold()
 
 
 def fmt_size(n):

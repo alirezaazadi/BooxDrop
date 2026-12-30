@@ -130,7 +130,7 @@ class HttpClient:
         else:
             print(" gave up.")
 
-    def request(self, path, data=None, headers=None, method=None, timeout=30, attempts=4):
+    def request(self, path, data=None, headers=None, method=None, timeout=30, attempts=4, receive=None):
         """Raw request with wait-and-retry on transient network errors.
         `data` may be a callable that builds a fresh body for each attempt."""
         url = self.base_url + path
@@ -141,7 +141,7 @@ class HttpClient:
                                          headers={"User-Agent": USER_AGENT, **(headers or {})})
             try:
                 with self.opener.open(req, timeout=timeout) as resp:
-                    return resp.read()
+                    return receive(resp) if receive else resp.read()
             except urllib.error.HTTPError as e:
                 detail = e.read().decode("utf-8", "ignore")[:300]
                 raise RuntimeError(f"HTTP {e.code} on {method or 'GET'} {path}: {detail}") from None

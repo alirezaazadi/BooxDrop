@@ -168,6 +168,7 @@ ul.files .note { color: var(--muted); white-space: nowrap; }
 .tree ul.files li { border-bottom-style: dotted; }
 .tree a[data-act] { color: var(--muted); text-decoration: none; border-bottom: 1px dotted currentColor; }
 .tree a[data-act]:hover { color: var(--bad); }
+.tree a[data-act="dl"]:hover { color: var(--ink); }
 .tree .confirm { color: var(--bad); white-space: normal; }
 .tree .confirm b { overflow-wrap: anywhere; }
 .tree .confirm a[data-act] { color: var(--bad); border-bottom-style: solid; }

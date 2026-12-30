@@ -7,7 +7,7 @@ any interface.
 """
 
 from .library import LibraryService
-from .model import Document, Dropped, Folder, Item, Plan, Removal
+from .model import Document, Download, DownloadPlan, Dropped, Folder, Item, Plan, Removal
 from .planner import (
     SUPPORTED_EXTENSIONS,
     device_safe_name,
@@ -18,5 +18,6 @@ from .planner import (
     scan_local,
 )
 
-__all__ = ["SUPPORTED_EXTENSIONS", "Document", "Dropped", "Folder", "Item", "LibraryService", "Plan", "Removal",
-           "device_safe_name", "drop_empty_folders", "fmt_size", "package_epub_dir", "plan_entries", "scan_local"]
+__all__ = ["SUPPORTED_EXTENSIONS", "Document", "Download", "DownloadPlan", "Dropped", "Folder", "Item",
+           "LibraryService", "Plan", "Removal", "device_safe_name", "drop_empty_folders", "fmt_size",
+           "package_epub_dir", "plan_entries", "scan_local"]

@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 from fake_device import FakeDevice, serve  # noqa: E402
@@ -133,6 +134,21 @@ class ServiceAgainstFakeDevice(unittest.TestCase):
         kinds = [k for k, _ in events]
         self.assertEqual(kinds.index("folder"), kinds.count("document"))  # every document before any folder
         self.assertEqual([p for k, p in events if k == "folder"], ["Lib/Sub", "Lib"])  # deepest first
+
+    def test_delete_folder_finishes_when_the_reader_fails_halfway(self):
+        for failing in ("Lib", "Sub"):
+            with self.subTest(failing=failing):
+                self.upload_all(plan_entries(ENTRIES))
+                self.device.half_deletes = {failing}
+                result = self.service.delete_folder(self.service.folders()["Lib"], wait=2)
+                self.assertEqual((result.folders, result.documents, result.complete), (2, 3, True))
+                self.assertEqual(self.device.folders, {})
+
+    def test_delete_folder_reports_a_reader_that_keeps_failing(self):
+        self.upload_all(plan_entries(ENTRIES))
+        with mock.patch.object(self.service.client, "delete_library", side_effect=RuntimeError("HTTP 500")):
+            result = self.service.delete_folder(self.service.folders()["Lib"], wait=0.2)
+        self.assertEqual((result.folders, result.complete), (0, False))
 
 
 if __name__ == "__main__":

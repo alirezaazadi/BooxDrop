@@ -3,11 +3,12 @@ import sys
 
 from .. import __version__
 from ..web import server as web
-from . import ls, rm, sync
+from . import download, ls, rm, sync
 
 COMMANDS = {
     "web": (web, "open the web panel: drag-and-drop upload, browse and delete"),
     "sync": (sync, "mirror a local directory into the device library"),
+    "download": (download, "copy the device library into a local directory"),
     "ls": (ls, "show the device library"),
     "rm": (rm, "delete folders (recursively) or documents from the device"),
 }
