@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/alirezaazadi/BooxDrop/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/alirezaazadi/BooxDrop/ci.yml?branch=main&label=CI&logo=github" alt="CI"></a>
   <img src="https://img.shields.io/badge/language-Python-3776AB?logo=python&logoColor=white" alt="Python">
-  <img src="https://img.shields.io/badge/python-3.9%2B-blue?logo=python&logoColor=white" alt="Python 3.9+">
+  <img src="https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/dependencies-none-brightgreen" alt="No dependencies">
   <a href="https://hub.docker.com/r/alirezaazadi/booxdrop"><img src="https://img.shields.io/badge/docker%20hub-booxdrop-2496ED?logo=docker&logoColor=white" alt="Docker Hub"></a>
   <a href="https://github.com/alirezaazadi/BooxDrop/pkgs/container/booxdrop"><img src="https://img.shields.io/badge/ghcr.io-booxdrop-2496ED?logo=docker&logoColor=white" alt="Docker image on GHCR"></a>
@@ -95,7 +95,7 @@ layout varies a little by model.
 
 ## Install
 
-Python 3.9 or newer. No third-party packages.
+Python 3.11 or newer. No third-party packages.
 
 ```sh
 uv tool install git+https://github.com/alirezaazadi/BooxDrop
