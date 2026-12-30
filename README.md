@@ -108,6 +108,15 @@ With [uv](https://docs.astral.sh/uv/) you can also run it without installing:
 Or clone the repository and run it in place with `python -m boox_drop …`. The web
 panel is also published as a container image, see [Docker](#docker).
 
+To update, run `uv tool upgrade booxdrop` or `pipx upgrade booxdrop`. If BooxDrop was
+installed with Python 3.9 or 3.10, that fails with an error, because version 1.1.0 and
+later need Python 3.11. Move the install to a newer Python instead:
+
+```sh
+uv tool upgrade --python 3.11 booxdrop         # installed with uv
+pipx reinstall --python python3.11 booxdrop    # installed with pipx
+```
+
 One command, five subcommands:
 
 | | |
