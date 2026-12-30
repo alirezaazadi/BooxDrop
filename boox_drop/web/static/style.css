@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light dark;
   --paper: #f2eee5;
   --sheet: #faf8f3;
   --ink: #161616;
@@ -91,7 +92,7 @@ h2 { font: 400 24px/1.2 var(--serif); margin: 0 0 16px; }
 .drop { overflow: hidden; }
 .drop .art { position: absolute; right: 34px; top: 10px; height: calc(100% - 20px); opacity: .55; transition: opacity .12s, filter .12s; }
 .drop .title, .drop .sub { position: relative; }
-.drop:hover { background-color: rgba(0, 0, 0, .03); }
+.drop:hover { background-color: rgba(128, 128, 128, .08); }
 .drop:hover .art { opacity: .75; }
 .drop.over, .drop.over:hover { background-color: var(--ink); color: var(--paper); }
 .drop.over .art { filter: invert(1); opacity: .8; }
