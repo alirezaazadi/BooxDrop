@@ -45,7 +45,7 @@ const plain = rows => `<ul class="files">${rows.map(([l, r, cls]) =>
   `<li><span>${l}</span><span class="note ${cls || ''}">${r}</span></li>`).join('')}</ul>`;
 
 let connected = false, busy = false, session = null, plan = null, files = new Map();
-let stopRequested = false, logNext = 0, logLines = 0, pollTimer = null, run = null, lastPoll = null;
+let downloading = false, stopRequested = false, logNext = 0, logLines = 0, pollTimer = null, run = null, lastPoll = null;
 
 async function pollStatus() {
   let s;
@@ -193,6 +193,8 @@ function renderPlan(p) {
 }
 
 function reset() {
+  if (downloading) fetch(`/api/discard/${session}`, {method: 'POST'}).catch(() => {});
+  downloading = false;
   session = null;
   plan = null;
   files = new Map();
@@ -208,14 +210,15 @@ $('againBtn').onclick = reset;
 const setBar = (id, frac) => { $(id).style.width = `${Math.max(0, Math.min(1, frac)) * 100}%`; };
 
 function updateTotal(current) {
-  const frac = run.totalBytes ? run.doneBytes / run.totalBytes : run.total ? run.done / run.total : 1;
+  const bytes = run.doneBytes + run.partBytes;
+  const frac = run.totalBytes ? bytes / run.totalBytes : run.total ? run.done / run.total : 1;
   setBar('totalBar', frac);
   $('totalPct').textContent = `${Math.round(frac * 100)}%`;
   $('totalText').textContent = `${run.done} of ${run.total} documents`;
   const elapsed = (Date.now() - run.started) / 1000;
-  const rate = elapsed > 0 ? run.doneBytes / elapsed : 0;
-  const left = rate > 0 && run.done < run.total ? (run.totalBytes - run.doneBytes) / rate : null;
-  $('totalBytes').textContent = `${fmt(run.doneBytes)} of ${fmt(run.totalBytes)}` + (left != null ? ` · about ${fmtDur(left)} left` : '');
+  const rate = elapsed > 0 ? bytes / elapsed : 0;
+  const left = rate > 0 && run.done < run.total ? (run.totalBytes - bytes) / rate : null;
+  $('totalBytes').textContent = `${fmt(bytes)} of ${fmt(run.totalBytes)}` + (left != null ? ` · about ${fmtDur(left)} left` : '');
   if (current) $('currentName').innerHTML = `<small>${run.done + 1}/${run.total}</small>${esc(loc(current.folder, current.name))}`;
 }
 
@@ -252,6 +255,10 @@ async function pollProgress() {
       if (speed > 0) $('speedText').textContent = `${fmt(speed)}/s`;
     }
     lastPoll = {id: c.id, sent: c.sent, t: now};
+    if (run.item && run.item.id === c.id) {
+      run.partBytes = run.item.size * f;
+      updateTotal(null);
+    }
   }
   const waiting = p.waiting && (p.waiting.state === 'waiting' || p.waiting.state === 'still_waiting');
   $('waitingBanner').classList.toggle('hidden', !waiting);
@@ -267,18 +274,18 @@ $('stopBtn').onclick = () => {
   $('stopBtn').textContent = 'Stopping after current file';
 };
 
-async function startUpload() {
-  const pending = plan.items.filter(i => i.status === 'pending');
+function beginRun(pending, kicker, heading) {
   busy = true;
   stopRequested = false;
   logNext = logLines = 0;
   lastPoll = null;
-  run = {doneBytes: 0, totalBytes: pending.reduce((a, i) => a + i.size, 0), done: 0, total: pending.length, started: Date.now()};
+  run = {item: null, partBytes: 0, doneBytes: 0, totalBytes: pending.reduce((a, i) => a + i.size, 0), done: 0, total: pending.length, started: Date.now()};
   $('log').textContent = '';
   $('logCount').textContent = '0';
   $('stopBtn').disabled = false;
   $('stopBtn').textContent = 'Stop after current file';
-  $('progressHeading').textContent = 'Creating folders';
+  $('progressTitle').textContent = kicker;
+  $('progressHeading').textContent = heading;
   $('currentName').textContent = '';
   ['fileText', 'speedText', 'totalText', 'totalBytes'].forEach(id => { $(id).textContent = ''; });
   setBar('totalBar', 0);
@@ -287,48 +294,131 @@ async function startUpload() {
   $('waitingBanner').classList.add('hidden');
   showOnly('progressCard');
   pollTimer = setInterval(pollProgress, 500);
+}
 
+function beginItem(it, text) {
+  run.item = it;
+  updateTotal(it);
+  setBar('fileBar', 0);
+  $('fileText').textContent = text;
+  $('speedText').textContent = '';
+}
+
+async function endItem(it, response) {
+  Object.assign(it, response.ok ? await response.json()
+    : {status: 'failed', error: (await response.json().catch(() => ({}))).error || response.statusText,
+      unreachable: response.status === 503});
+  run.item = null;
+  run.partBytes = 0;
+  run.done++;
+  run.doneBytes += it.size;
+  updateTotal(null);
+  return !it.unreachable;
+}
+
+const postItem = (action, it) => fetch(`/api/${action}/${session}`, {method: 'POST',
+  headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: it.id})});
+
+async function endRun(render) {
+  clearInterval(pollTimer);
+  await pollProgress();
+  $('progressHeading').textContent = 'Finishing';
+  try {
+    render(await (await fetch(`/api/finish/${session}`, {method: 'POST'})).json());
+    showOnly('reportCard');
+  } catch (e) {
+    appendLog([`Could not fetch the report: ${e.message}`]);
+  }
+}
+
+async function startUpload() {
+  const pending = plan.items.filter(i => i.status === 'pending');
+  beginRun(pending, 'Transferring', 'Creating folders');
   try {
     let r = await fetch(`/api/start/${session}`, {method: 'POST'});
     if (!r.ok) throw new Error((await r.json()).error || r.statusText);
     $('progressHeading').textContent = 'Uploading';
     for (const it of pending) {
       if (stopRequested) break;
-      updateTotal(it);
-      setBar('fileBar', 0);
-      $('fileText').textContent = 'handing to the panel';
-      $('speedText').textContent = '';
+      beginItem(it, 'handing to the panel');
       for (const m of it.kind === 'epub_dir' ? it.members : [it.path]) {
         const f = files.get(m);
         if (!f) continue;  // the server reports the missing file as a failure
         r = await fetch(`/api/stage/${session}?path=${encodeURIComponent(m)}`, {method: 'POST', body: f});
         if (!r.ok) break;
       }
-      r = await fetch(`/api/upload/${session}`, {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({id: it.id})});
-      const res = r.ok ? await r.json()
-        : {status: 'failed', error: (await r.json().catch(() => ({}))).error || r.statusText, unreachable: r.status === 503};
-      Object.assign(it, res);
-      run.done++;
-      run.doneBytes += it.size;
-      updateTotal(null);
-      if (res.unreachable) break;
+      if (!await endItem(it, await postItem('upload', it))) break;
     }
   } catch (e) {
     appendLog([`Error: ${e.message}`]);
   }
-  clearInterval(pollTimer);
-  await pollProgress();
-  $('progressHeading').textContent = 'Finishing';
-  try {
-    const rep = await (await fetch(`/api/finish/${session}`, {method: 'POST'})).json();
-    renderReport(rep);
-    showOnly('reportCard');
-  } catch (e) {
-    appendLog([`Could not fetch the report: ${e.message}`]);
-  }
+  await endRun(renderReport);
 }
 $('startBtn').onclick = startUpload;
+
+async function startDownload(folder) {
+  if (busy) return;
+  busy = true;
+  $('libError').classList.add('hidden');
+  $('downloadAllBtn').disabled = true;
+  $('downloadAllBtn').textContent = 'Reading the library';
+  try {
+    const r = await fetch('/api/download', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({folder})});
+    const p = await r.json();
+    if (!r.ok) throw new Error(p.error || r.statusText);
+    session = p.session;
+    downloading = true;
+    const pending = p.items.filter(i => i.status === 'pending');
+    beginRun(pending, 'Transferring', 'Downloading');
+    try {
+      for (const it of pending) {
+        if (stopRequested) break;
+        beginItem(it, 'asking the reader');
+        if (!await endItem(it, await postItem('fetch', it))) break;
+      }
+    } catch (e) {
+      appendLog([`Error: ${e.message}`]);
+    }
+    await endRun(renderDownloadReport);
+  } catch (e) {
+    $('libError').textContent = 'Could not download: ' + e.message;
+    $('libError').classList.remove('hidden');
+    busy = false;
+  } finally {
+    $('downloadAllBtn').disabled = false;
+    $('downloadAllBtn').textContent = 'Download library';
+  }
+}
+$('downloadAllBtn').onclick = () => startDownload(null);
+addEventListener('pagehide', () => { if (downloading) navigator.sendBeacon(`/api/discard/${session}`); });
+
+function showReport(heading, rows, details, log) {
+  $('reportHeading').textContent = heading;
+  $('reportStats').innerHTML = receipt(rows);
+  $('reportDetails').innerHTML = details;
+  $('log2').textContent = log.join('\n');
+  $('logCount2').textContent = String(log.length);
+  $('againBtn').textContent = downloading ? 'Back to the library' : 'Upload another folder';
+  $('againBtn').classList.toggle('ghost', downloading);
+  $('saveLink').classList.toggle('hidden', !downloading);
+}
+
+function renderDownloadReport(r) {
+  const rows = [
+    ['Downloaded', `${r.downloaded} <small>${fmt(r.bytes)}</small>`, r.downloaded ? 'ok' : ''],
+    ['Failed', String(r.failed.length), r.failed.length ? 'bad' : ''],
+  ];
+  if (r.not_attempted) rows.push(['Not attempted', String(r.not_attempted), 'warn']);
+  rows.push(['Folders', String(r.folders_total)],
+    ['Duration', fmtDur(r.seconds) + (r.bytes && r.seconds ? ` <small>${fmt(r.bytes / r.seconds)}/s</small>` : '')]);
+  showReport('Download report', rows,
+    (r.stopped_early ? '<p class="hint warn">The download stopped early. The ZIP file has only the documents that arrived.</p>' : '')
+    + section('Failed', r.failed.length, plain(r.failed.map(i => [esc(loc(i.folder, i.name)), esc(i.error || ''), 'bad']))), r.log);
+  $('saveLink').href = `/api/archive/${session}`;
+  $('saveLink').classList.toggle('hidden', !r.downloaded);
+  if (r.downloaded) $('saveLink').click();
+}
 
 function renderReport(r) {
   const secs = r.seconds || 0;
@@ -344,15 +434,12 @@ function renderReport(r) {
     ['Folders', `${r.folders_total} <small>${r.folders_created} new · ${r.folders_merged} merged</small>`],
     ['Duration', fmtDur(secs) + (r.bytes && secs ? ` <small>${fmt(r.bytes / secs)}/s</small>` : '')],
   );
-  $('reportStats').innerHTML = receipt(rows);
-  $('reportDetails').innerHTML =
+  showReport('Upload report', rows,
     (r.stopped_early ? '<p class="hint warn">The upload stopped before every document was sent. Drop the folder again to resume; documents already on the reader are skipped.</p>' : '') +
     section('Failed', r.failed.length, plain(r.failed.map(i => [esc(loc(i.folder, i.name)), esc(i.error || ''), 'bad']))) +
     section('Renamed', r.renamed.length, plain(r.renamed.map(x => [`${esc(loc(x.folder, x.from))} → <b>${esc(x.to)}</b>`, esc(x.reason), 'warn']))) +
     section('Left out', r.dropped.length, plain(r.dropped.map(d => ['/' + esc(d.path), esc(d.reason), 'warn']))) +
-    section('Already on the reader', r.skipped_items.length, grouped(r.skipped_items, it => fmt(it.size)));
-  $('log2').textContent = r.log.join('\n');
-  $('logCount2').textContent = String(r.log.length);
+    section('Already on the reader', r.skipped_items.length, grouped(r.skipped_items, it => fmt(it.size))), r.log);
   libStale = true;
 }
 
@@ -394,7 +481,7 @@ function folderNode(f) {
     + (!kids.length && !f.doc_count ? '<p class="empty">empty folder</p>' : '');
   return `<details data-path="${esc(f.path)}"${libOpen.has(f.path) ? ' open' : ''}>
     <summary><span class="name">${esc(f.name)}/</span><span class="n">${f.doc_count}</span>
-      <span class="act">${removeLink('folder', f.path)}</span></summary>${inside}</details>`;
+      <span class="act"><a href="#" data-act="dl" data-path="${esc(f.path)}">download</a> · ${removeLink('folder', f.path)}</span></summary>${inside}</details>`;
 }
 
 function renderLibrary() {
@@ -437,7 +524,9 @@ $('libTree').addEventListener('click', async e => {
   e.preventDefault();  // also keeps the <summary> from toggling
   const holder = a.closest('.act, .note');
   const {act, kind, path} = a.dataset;
-  if (act === 'rm') {
+  if (act === 'dl') {
+    startDownload(path);
+  } else if (act === 'rm') {
     const n = kind === 'folder' ? docsUnder(path) : 0;
     const what = kind === 'folder'
       ? `<b>/${esc(path)}</b>${n ? ` and the ${n} document${n === 1 ? '' : 's'} inside` : ''}`

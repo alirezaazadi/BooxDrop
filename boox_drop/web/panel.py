@@ -9,10 +9,11 @@ import tempfile
 import threading
 import time
 import uuid
+import zipfile
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Union
 
-from ..core import Item, LibraryService, Plan, fmt_size, plan_entries
+from ..core import Download, DownloadPlan, Item, LibraryService, Plan, fmt_size, plan_entries
 from ..device import BooxDropClient, discover
 
 
@@ -22,12 +23,13 @@ class NoDevice(Exception):
 
 @dataclass
 class Session:
-    """One drop: its plan, the files the browser has staged, and the running log."""
+    """One upload or download: its plan, the files staged for it, and the running log."""
 
     id: str
-    plan: Plan
-    force: bool
+    plan: Union[Plan, DownloadPlan]
     staging: str
+    force: bool = False
+    archive_name: str = ""
     state: str = "planned"  # planned | running | done
     created: float = field(default_factory=time.time)
     started: Optional[float] = None
@@ -40,7 +42,11 @@ class Session:
     current: Optional[dict] = None
     waiting: Optional[dict] = None
 
-    def item(self, item_id) -> Optional[Item]:
+    @property
+    def archive(self) -> str:
+        return os.path.join(self.staging, "library.zip")
+
+    def item(self, item_id) -> Union[Item, Download, None]:
         return next((i for i in self.plan.items if i.id == item_id), None)
 
     def note(self, msg):
@@ -130,12 +136,7 @@ class Panel:
             if it.status == "pending":
                 allowed.update(it.members if it.kind == "epub_dir" else [it.path])
 
-        with self.lock:
-            for old in list(self.sessions.values()):
-                if old.state != "running":
-                    self._cleanup(old)
-            s = Session(uuid.uuid4().hex[:12], plan, force, tempfile.mkdtemp(prefix="boox_web_"), allowed=allowed)
-            self.sessions[s.id] = s
+        s = self._open_session(plan, force=force, allowed=allowed)
         s.note(f"Plan: {len(plan.folders)} folder(s), {len(plan.items)} document(s), "
                f"{sum(1 for i in plan.items if i.status == 'exists')} already on device, "
                f"{len(plan.dropped)} file(s) left out")
@@ -144,6 +145,15 @@ class Panel:
                 why = "duplicate name" if it.dup_of else "characters the device rejects"
                 s.note(f"Rename ({why}): /{it.folder}/{it.local_name} -> {it.name}")
         return self.public_plan(s)
+
+    def _open_session(self, plan, **options) -> Session:
+        with self.lock:
+            for old in list(self.sessions.values()):
+                if old.state != "running":
+                    self._cleanup(old)
+            s = Session(uuid.uuid4().hex[:12], plan, staging=tempfile.mkdtemp(prefix="boox_web_"), **options)
+            self.sessions[s.id] = s
+        return s
 
     @staticmethod
     def public_plan(s: Session):
@@ -232,6 +242,8 @@ class Panel:
                 "log": s.log[since:], "next": len(s.log)}
 
     def finish(self, s: Session):
+        if isinstance(s.plan, DownloadPlan):
+            return self.finish_download(s)
         if s.state != "done":
             s.state = "done"
             s.finished = time.time()
@@ -261,6 +273,85 @@ class Panel:
             "folders_total": len(s.plan.folders), "seconds": round(finished - started, 1),
             "log": s.log, "stopped_early": any(i.status == "pending" for i in items),
         }
+
+    def build_download(self, folder=None):
+        service = self._require_service()
+        for old in list(self.sessions.values()):
+            if isinstance(old.plan, DownloadPlan) and not old.current:
+                self.discard(old)
+        with tempfile.TemporaryDirectory(prefix="boox_web_") as empty:
+            plan = service.plan_download(empty, within=folder)
+        for i, it in enumerate(plan.items):
+            it.id = str(i)
+        sizes = [it.document.size for it in plan.pending]
+        needed = sum(sizes) + max(sizes, default=0)
+        free = shutil.disk_usage(tempfile.gettempdir()).free
+        if needed > free:
+            raise ValueError(f"the computer running the panel needs {fmt_size(needed)} of free space "
+                             f"for this download and has {fmt_size(free)}")
+        s = self._open_session(plan, archive_name=f"{posixpath.basename(folder or '') or 'boox-library'}.zip")
+        with zipfile.ZipFile(s.archive, "w") as zf:
+            for path in plan.folders:
+                zf.writestr(path + "/", b"")
+        s.state, s.started, self.active = "running", time.time(), s
+        s.note(f"Download: {len(plan.folders)} folder(s), {len(plan.items)} document(s), {fmt_size(sum(sizes))}")
+        return {"session": s.id, "folders": plan.folders, "items": [self._public_download(i) for i in plan.items]}
+
+    @staticmethod
+    def _public_download(it: Download):
+        folder, name = posixpath.split(it.path)
+        return {"id": it.id, "folder": folder, "name": name, "size": it.document.size, "status": it.status,
+                "error": it.error, "unreachable": it.unreachable}
+
+    def fetch(self, s: Session, item_id):
+        service = self._require_service()
+        it = s.item(item_id)
+        if not isinstance(it, Download):
+            raise ValueError("unknown item")
+        if it.status != "pending":
+            return self._public_download(it)
+        s.waiting = None
+        name = posixpath.basename(it.path)
+        root = os.path.join(s.staging, "files")
+        staged = os.path.join(root, *it.path.split("/"))
+
+        def on_progress(done, total):
+            s.current = {"id": it.id, "name": name, "phase": "downloading", "sent": done, "total": total}
+
+        on_progress(0, it.document.size)
+        try:
+            service.download_item(it, root, on_progress)
+            if it.status == "ok":
+                with zipfile.ZipFile(s.archive, "a") as zf:
+                    zf.write(staged, it.path)
+        except Exception as e:
+            it.status, it.error = "failed", str(e)
+        finally:
+            s.current = None
+            shutil.rmtree(root, ignore_errors=True)
+        s.note(f"Downloaded /{it.path} ({fmt_size(it.document.size)})" if it.status == "ok"
+               else f"FAILED /{it.path}: {it.error}")
+        return self._public_download(it)
+
+    def finish_download(self, s: Session):
+        if s.state != "done":
+            s.state, s.finished = "done", time.time()
+            if self.active is s:
+                self.active = None
+            s.note("Session finished")
+        items = s.plan.items
+        ok = [i for i in items if i.status == "ok"]
+        waiting = sum(1 for i in items if i.status == "pending")
+        return {"downloaded": len(ok), "bytes": sum(i.document.size for i in ok), "not_attempted": waiting,
+                "failed": [self._public_download(i) for i in items if i.status == "failed"],
+                "folders_total": len(s.plan.folders), "seconds": round(s.finished - s.started, 1),
+                "log": s.log, "stopped_early": waiting > 0}
+
+    def discard(self, s: Session):
+        s.state = "done"
+        if self.active is s:
+            self.active = None
+        self._cleanup(s)
 
     def _cleanup(self, s: Session):
         shutil.rmtree(s.staging, ignore_errors=True)

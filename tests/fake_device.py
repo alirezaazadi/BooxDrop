@@ -16,7 +16,10 @@ INVALID = re.compile(r'[:\\/*?"<>|]')
 class FakeDevice:
     def __init__(self):
         self.folders = {}  # id -> {"idString", "name", "parentUniqueId"}
-        self.books = {}    # name -> {"name", "folder", "size"}
+        self.books = {}    # name -> {"name", "folder", "size", "data" (optional)}
+        self.truncated_downloads = 0
+        self.downloads = []
+        self.half_deletes = set()
         self.lock = threading.Lock()
 
     def add_folder(self, name, parent=None):
@@ -42,6 +45,10 @@ class FakeDevice:
                    for b in books[lo:hi]]
         return {"bookCount": len(books), "libraryCount": len(libs),
                 "visibleBookList": visible, "visibleLibraryList": libs[lo:hi]}
+
+    def content(self, location):
+        book = self.books.get(location.rsplit("/", 1)[-1])
+        return None if book is None else book.get("data", b"x" * book["size"])
 
     @staticmethod
     def location(name):
@@ -79,6 +86,21 @@ class FakeHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_file(self, location):
+        d = self.device
+        data = d.content(location)
+        if data is None:
+            self._send(404, b"")
+            return
+        d.downloads.append(location)
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if d.truncated_downloads:
+            d.truncated_downloads -= 1
+            data = data[:len(data) // 2]
+        self.wfile.write(data)
+
     def do_GET(self):
         u = urlparse(self.path)
         d = self.device
@@ -91,6 +113,8 @@ class FakeHandler(BaseHTTPRequestHandler):
                 self._send(200, d.tree())
             elif u.path == "/api/library":
                 self._send(200, d.listing(json.loads(parse_qs(u.query)["args"][0])))
+            elif u.path == "/api/storage/file":
+                self._send_file(parse_qs(u.query)["args"][0])
             else:
                 self._send(404, {"error": "not found"})
 
@@ -108,10 +132,17 @@ class FakeHandler(BaseHTTPRequestHandler):
                 if name is None or INVALID.search(name):
                     self._send(500, {"code": 500, "message": "storage rejected file name"})
                     return
-                d.books[name] = {"name": name, "folder": fields.get("parent"), "size": len(data)}
+                d.books[name] = {"name": name, "folder": fields.get("parent"), "size": len(data),
+                                 "data": data}
                 self._send(200, {"code": 0, "data": {"location": d.location(name)}, "successful": True})
             elif u.path == "/api/library/delete":
                 fid = json.loads(body).get("idString")
+                name = d.folders.get(fid, {}).get("name")
+                if name in d.half_deletes:
+                    d.half_deletes.remove(name)
+                    d.folders[fid].update(name=None, parentUniqueId=None)
+                    self._send(500, b"")
+                    return
                 ok = d.folders.pop(fid, None) is not None
                 self._send(200, {"code": 0 if ok else 1, "successful": ok})
             else:
@@ -135,7 +166,7 @@ def serve(device=None):
     handler = type("Handler", (FakeHandler,), {"device": device or FakeDevice()})
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 
 

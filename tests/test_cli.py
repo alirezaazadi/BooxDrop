@@ -130,7 +130,7 @@ class LsAndRmCommands(unittest.TestCase):
 class Parser(unittest.TestCase):
     def test_subcommands_are_registered(self):
         parser = cli.build_parser()
-        for name, argv in (("web", []), ("sync", ["."]), ("ls", []), ("rm", ["x"])):
+        for name, argv in (("web", []), ("sync", ["."]), ("download", ["x"]), ("ls", []), ("rm", ["x"])):
             args = parser.parse_args([name, *argv])
             self.assertEqual(args.command, name)
             self.assertIs(args.run, cli.COMMANDS[name][0].run)

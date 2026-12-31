@@ -1,4 +1,4 @@
-"""The `booxdrop` command. One module per subcommand (sync, ls, rm; web lives in the
+"""The `booxdrop` command. One module per subcommand (sync, download, ls, rm; web lives in the
 web package), each exposing add_arguments(parser) and run(args); console holds what
 they share."""
 

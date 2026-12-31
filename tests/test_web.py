@@ -1,11 +1,15 @@
+import io
 import json
 import os
+import shutil
 import sys
 import threading
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 from http.server import ThreadingHTTPServer
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 from fake_device import FakeDevice, serve  # noqa: E402
@@ -28,7 +32,7 @@ CONTENT = {"Lib/a.pdf": b"pdf", "Lib/Sub/a.pdf": b"pdf2", "Lib/Sub/bad: name.txt
            "Lib/Book.epub/mimetype": b"application/epub+zip", "Lib/Book.epub/OEBPS/ch1.xhtml": b"<html></html>"}
 
 
-class PanelEndToEnd(unittest.TestCase):
+class PanelCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.device = FakeDevice()
@@ -36,7 +40,7 @@ class PanelEndToEnd(unittest.TestCase):
         Handler.panel = Panel(dev_url)
         cls.web = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         cls.web.daemon_threads = True
-        threading.Thread(target=cls.web.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.web.serve_forever, args=(0.02,), daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.web.server_address[1]}"
 
     @classmethod
@@ -53,6 +57,14 @@ class PanelEndToEnd(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=10) as r:
             return json.loads(r.read())
 
+    def assert_status(self, status, method, path, body=None):
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            self.call(method, path, body)
+        cm.exception.close()
+        self.assertEqual(cm.exception.code, status)
+
+
+class PanelEndToEnd(PanelCase):
     def run_upload(self):
         plan = self.call("POST", "/api/plan", {"entries": ENTRIES})
         sid = plan["session"]
@@ -149,6 +161,102 @@ class PanelEndToEnd(unittest.TestCase):
                 self.call("POST", "/api/library/delete", body)
             cm.exception.close()
             self.assertEqual(cm.exception.code, 404)
+
+
+class PanelDownload(PanelCase):
+    def setUp(self):
+        self.device.folders.clear()
+        self.device.books.clear()
+        books = self.device.add_folder("Books")
+        self.rust = self.device.add_folder("Rust", books)
+        self.device.add_folder("Empty", books)
+        for name, folder, data in (("loose.txt", None, b"root"), ("intro.pdf", books, b"intro"),
+                                   ("کتاب.epub", self.rust, b"rust" * 50000)):
+            self.device.books[name] = {"name": name, "folder": folder, "size": len(data), "data": data}
+
+    def run_download(self, **body):
+        plan = self.call("POST", "/api/download", body)
+        for it in plan["items"]:
+            self.call("POST", f"/api/fetch/{plan['session']}", {"id": it["id"]})
+        return plan, self.call("POST", f"/api/finish/{plan['session']}")
+
+    def archive(self, sid):
+        with urllib.request.urlopen(f"{self.base}/api/archive/{sid}", timeout=10) as r:
+            data = r.read()
+            self.assertEqual(int(r.headers["Content-Length"]), len(data))
+            return r.headers["Content-Disposition"], zipfile.ZipFile(io.BytesIO(data))
+
+    def test_whole_library_as_a_zip(self):
+        plan, report = self.run_download()
+        self.assertEqual([(i["folder"], i["name"], i["size"]) for i in plan["items"]],
+                         [("", "loose.txt", 4), ("Books", "intro.pdf", 5), ("Books/Rust", "کتاب.epub", 200000)])
+        self.assertEqual((report["downloaded"], report["bytes"], report["failed"]), (3, 200009, []))
+        self.assertFalse(report["stopped_early"])
+        disposition, zf = self.archive(plan["session"])
+        self.assertIn("boox-library.zip", disposition)
+        self.assertIsNone(zf.testzip())
+        self.assertEqual(sorted(zf.namelist()), sorted(["Books/", "Books/Empty/", "Books/Rust/", "Books/intro.pdf",
+                                                        "Books/Rust/کتاب.epub", "loose.txt"]))
+        self.assertEqual(zf.read("Books/Rust/کتاب.epub"), b"rust" * 50000)
+
+    def test_one_folder_keeps_its_full_path(self):
+        plan, _ = self.run_download(folder="Books/Rust")
+        disposition, zf = self.archive(plan["session"])
+        self.assertIn("Rust.zip", disposition)
+        self.assertEqual(sorted(zf.namelist()), ["Books/Rust/", "Books/Rust/کتاب.epub"])
+
+    def test_unknown_folder_is_404(self):
+        self.assert_status(404, "POST", "/api/download", {"folder": "Nope"})
+
+    def test_failed_document_is_reported_and_left_out(self):
+        plan = self.call("POST", "/api/download", {"folder": "Books"})
+        del self.device.books["intro.pdf"]
+        results = [self.call("POST", f"/api/fetch/{plan['session']}", {"id": i["id"]}) for i in plan["items"]]
+        self.assertEqual([r["status"] for r in results], ["failed", "ok"])
+        report = self.call("POST", f"/api/finish/{plan['session']}")
+        self.assertEqual([f["name"] for f in report["failed"]], ["intro.pdf"])
+        _, zf = self.archive(plan["session"])
+        self.assertNotIn("Books/intro.pdf", zf.namelist())
+
+    def test_stopped_download_keeps_what_arrived(self):
+        plan = self.call("POST", "/api/download", {})
+        self.call("POST", f"/api/fetch/{plan['session']}", {"id": plan["items"][0]["id"]})
+        report = self.call("POST", f"/api/finish/{plan['session']}")
+        self.assertEqual((report["downloaded"], report["not_attempted"], report["stopped_early"]), (1, 2, True))
+        self.assertEqual(self.archive(plan["session"])[1].read("loose.txt"), b"root")
+
+    def test_discard_deletes_the_archive(self):
+        plan, _ = self.run_download()
+        staging = Handler.panel.sessions[plan["session"]].staging
+        self.assertTrue(os.path.isdir(staging))
+        self.call("POST", f"/api/discard/{plan['session']}")
+        self.assertFalse(os.path.exists(staging))
+        self.assert_status(404, "GET", f"/api/archive/{plan['session']}")
+
+    def test_new_download_drops_an_abandoned_one(self):
+        abandoned = self.call("POST", "/api/download", {})
+        self.call("POST", f"/api/fetch/{abandoned['session']}", {"id": abandoned["items"][0]["id"]})
+        staging = Handler.panel.sessions[abandoned["session"]].staging
+        self.run_download()
+        self.assertFalse(os.path.exists(staging))
+
+    def test_new_download_leaves_a_running_one_alone(self):
+        running = self.call("POST", "/api/download", {})
+        session = Handler.panel.sessions[running["session"]]
+        session.current = {"id": "0"}
+        self.run_download()
+        self.assertTrue(os.path.exists(session.staging))
+        self.call("POST", f"/api/discard/{running['session']}")
+
+    def test_archive_is_not_served_before_the_download_finishes(self):
+        plan = self.call("POST", "/api/download", {})
+        self.assert_status(400, "GET", f"/api/archive/{plan['session']}")
+        self.call("POST", f"/api/discard/{plan['session']}")
+
+    def test_too_little_disk_space_is_refused_up_front(self):
+        usage = shutil.disk_usage("/")._replace(free=1000)
+        with mock.patch("shutil.disk_usage", return_value=usage):
+            self.assert_status(400, "POST", "/api/download", {})
 
 
 class ClientAgainstFakeDevice(unittest.TestCase):

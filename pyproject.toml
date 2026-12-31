@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "booxdrop"
-version = "1.0.0"
+version = "1.1.0"
 description = "Library manager for Onyx BOOX e-readers over BOOX Drop: folder upload, sync, browse, recursive delete"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 authors = [{ name = "Alireza Azadi" }]
 keywords = ["boox", "onyx", "boox drop", "e-reader", "epub", "upload", "sync", "library"]
 classifiers = [

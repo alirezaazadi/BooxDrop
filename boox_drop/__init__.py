@@ -9,4 +9,4 @@ Packages, bottom up; each one depends only on those below it:
 - cli      the `booxdrop` command and its subcommands
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

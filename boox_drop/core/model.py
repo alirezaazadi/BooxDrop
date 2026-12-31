@@ -46,6 +46,29 @@ class Removal:
 
 
 @dataclass
+class Download:
+    document: Document
+    path: str
+    id: str = ""
+    status: str = "pending"
+    error: Optional[str] = None
+    unreachable: bool = False
+
+
+@dataclass
+class DownloadPlan:
+    folders: List[str]
+    items: List[Download]
+    extra: List[str]
+    extra_folders: List[str]
+    complete: bool
+
+    @property
+    def pending(self) -> List[Download]:
+        return [i for i in self.items if i.status == "pending"]
+
+
+@dataclass
 class Dropped:
     """A local file that will not be uploaded, with the reason."""
 
